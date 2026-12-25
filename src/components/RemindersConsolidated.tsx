@@ -7,6 +7,7 @@ import { nextDueDate, relativeLabel, repeatLabel } from '@/lib/reminders'
 import { format, isToday, isTomorrow, isPast } from 'date-fns'
 import { noteBg, noteBorder } from '@/lib/colors'
 import { useTheme } from '@/context/ThemeContext'
+import { contentLines } from '@/lib/splitNote'
 
 export default function RemindersConsolidated() {
   const { reminders, notes } = useNotes()
@@ -52,7 +53,7 @@ export default function RemindersConsolidated() {
           <div className="space-y-2">
             {items.map((r) => {
               const note = notes.find((n) => n.id === r.note_id)
-              const tasks = note?.lines?.filter((l) => l.type === 'task') || []
+              const tasks = contentLines(note?.lines || []).filter((l) => l.type === 'task')
               const allDone = tasks.length > 0 && tasks.every((t) => t.checked)
               const due = nextDueDate(r, new Date())
 
@@ -129,3 +130,6 @@ export default function RemindersConsolidated() {
     </div>
   )
 }
+
+
+

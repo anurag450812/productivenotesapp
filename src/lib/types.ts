@@ -1,6 +1,3 @@
-// Note content is a list of lines (Google Keep style).
-// Each line is one of: heading, text, or checkbox (task).
-
 export type LineType = 'heading' | 'text' | 'task'
 
 export interface NoteLine {
@@ -8,6 +5,9 @@ export interface NoteLine {
   type: LineType
   text: string
   checked?: boolean // only for task lines
+  side?: 'high' | 'low'
+  priority?: number
+  completedUntil?: string // YYYY-MM-DD, local Asia/Calcutta
 }
 
 export type NoteColor =
@@ -56,3 +56,5 @@ export interface Reminder {
   created_at: string
   updated_at: string
 }
+
+

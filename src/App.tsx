@@ -20,7 +20,7 @@ import ReminderPopup from '@/components/ReminderPopup'
 import RemindersConsolidated from '@/components/RemindersConsolidated'
 import { Capacitor } from '@capacitor/core'
 import { requestPermission, syncReminders, isPermissionGranted, initNotifications } from '@/lib/notifications'
-
+import { contentLines } from '@/lib/splitNote'
 type View = 'notes' | 'archive' | 'trash' | 'reminders'
 
 export default function App() {
@@ -197,7 +197,7 @@ export default function App() {
     else if (view === 'reminders') list = notes.filter((n) => n.is_reminder_note && !n.trashed && !n.archived)
     if (query.trim()) {
       const q = query.toLowerCase()
-      list = list.filter((n) => n.title.toLowerCase().includes(q) || n.lines.some((l) => l.text.toLowerCase().includes(q)))
+      list = list.filter((n) => n.title.toLowerCase().includes(q) || contentLines(n.lines).some((l) => l.text.toLowerCase().includes(q)))
     }
     return list
   }, [notes, view, query])
@@ -242,7 +242,11 @@ export default function App() {
   }
   const uncheck = (id: string) => {
     const n = notes.find((x) => x.id === id)
-    if (n) updateNote(id, { lines: n.lines.map((l) => (l.type === 'task' ? { ...l, checked: false } : l)) })
+    if (n) updateNote(id, { lines: n.lines.map((l) => {
+      if (l.type !== 'task') return l
+      const { completedUntil: _drop, ...rest } = l
+      return { ...rest, checked: false }
+    }) })
   }
   const enterSelectMode = () => { setSelectMode(true); setSelected(new Set()) }
 
@@ -554,3 +558,8 @@ function EmptyState({ view }: { view: View }) {
     </div>
   )
 }
+
+
+
+
+

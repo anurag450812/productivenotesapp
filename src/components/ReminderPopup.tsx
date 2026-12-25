@@ -5,6 +5,7 @@ import type { Reminder } from '@/lib/types'
 import { useNotes } from '@/context/NotesContext'
 import { nextDueDate, relativeLabel } from '@/lib/reminders'
 import { addDays } from 'date-fns'
+import { contentLines } from '@/lib/splitNote'
 
 export default function ReminderPopup() {
   const { reminders, notes, updateReminder } = useNotes()
@@ -79,7 +80,7 @@ function ReminderCard({
   onConfirmNo: () => void
   isMobile: boolean
 }) {
-  const tasks = note?.lines?.filter((l: any) => l.type === 'task') || []
+  const tasks = contentLines(note?.lines || []).filter((l) => l.type === 'task')
 
   if (isMobile) {
     // MOBILE: compact single-row banner
@@ -217,3 +218,6 @@ function ReminderCard({
     </motion.div>
   )
 }
+
+
+

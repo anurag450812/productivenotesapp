@@ -9,6 +9,7 @@ import type { Note, NoteLine } from '@/lib/types'
 import { useTheme } from '@/context/ThemeContext'
 import { noteBg, noteBorder } from '@/lib/colors'
 import LineEditor from './LineEditor'
+import { contentLines } from '@/lib/splitNote'
 
 interface Props {
   open: boolean
@@ -195,7 +196,7 @@ function SortableSidebarCard({
     zIndex: isDragging ? 50 : undefined,
   }
 
-  const heading = note.title || note.lines.find((l) => l.text.trim())?.text || 'Untitled'
+  const heading = note.title || contentLines(note.lines).find((l) => l.text.trim())?.text || 'Untitled'
 
   const handleLinesChange = (newLines: NoteLine[]) => {
     onUpdateNote?.(note.id, { lines: newLines })
@@ -258,6 +259,7 @@ function SortableSidebarCard({
                 <LineEditor
                   lines={note.lines}
                   showCheckboxes={note.show_checkboxes}
+                  side="high"
                   onChange={(newLines) => handleLinesChange(newLines)}
                 />
               </div>
@@ -268,3 +270,6 @@ function SortableSidebarCard({
     </motion.div>
   )
 }
+
+
+

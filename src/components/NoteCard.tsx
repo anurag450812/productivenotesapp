@@ -9,6 +9,7 @@ import { useTheme } from '@/context/ThemeContext'
 import { useSettings } from '@/context/SettingsContext'
 import { noteBg, noteBorder } from '@/lib/colors'
 import { relativeLabel } from '@/lib/reminders'
+import { contentLines, formatShortDate } from '@/lib/splitNote'
 
 interface Props {
   note: Note
@@ -48,7 +49,7 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
     zIndex: isDragging ? 50 : undefined,
   }
 
-  const nonEmptyLines = note.lines.filter((l) => l.text.trim() !== '')
+  const nonEmptyLines = contentLines(note.lines).filter((l) => l.text.trim() !== '')
   const heading = note.title || nonEmptyLines.find((l) => l.type === 'heading')?.text || nonEmptyLines[0]?.text || 'New note'
   const previewLines = note.collapsed ? [] : nonEmptyLines.slice(0, note.title ? 6 : 7)
 
@@ -168,6 +169,12 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
                       {l.checked && <Check size={9} strokeWidth={3} className="text-white" />}
                     </span>
                   )}
+                  {typeof l.priority === 'number' && (
+                    <span className="shrink-0 text-[11px] font-bold text-amber-600 dark:text-amber-400">{l.priority}.</span>
+                  )}
+                  {l.type === 'task' && l.checked && l.completedUntil && (
+                    <span className="shrink-0 text-[10px] font-semibold text-amber-600 dark:text-amber-400">{formatShortDate(l.completedUntil)}</span>
+                  )}
                   <span className="truncate">{l.text}</span>
                 </div>
               ))}
@@ -196,3 +203,7 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
 }
 
 export default memo(NoteCard)
+
+
+
+

@@ -8,6 +8,7 @@ import {
 import { supabase } from '@/lib/supabase'
 import { useAuth } from './AuthContext'
 import { sortRemindersByUpcoming } from '@/lib/reminders'
+import { expireCompletedUntilLines, todayKolkata } from '@/lib/splitNote'
 
 const TRASH_DAYS = 30
 const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000
@@ -50,8 +51,20 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     }
     Promise.all([fetchNotes(user.id), fetchReminders(user.id)])
       .then(([n, r]) => {
-        setNotes(n)
+        const today = todayKolkata()
+        const expired: Note[] = []
+        const fixed = n.map((note) => {
+          const res = expireCompletedUntilLines(note.lines, today)
+          if (res.changed) {
+            const updated = { ...note, lines: res.lines, updated_at: new Date().toISOString() }
+            expired.push(updated)
+            return updated
+          }
+          return note
+        })
+        setNotes(fixed)
         setReminders(r)
+        expired.forEach((note) => { upsertNote(note).catch((e) => console.error('expire save', e)) })
       })
       .catch((e) => console.error('load error', e))
   }, [user])
@@ -258,6 +271,45 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     []
   )
 
+  // ---- Expire dated completions (interval, focus, midnight, and whenever notes change) ----
+  const checkExpirations = useCallback(() => {
+    const today = todayKolkata()
+    const cur = notesRef.current
+    for (const note of cur) {
+      const res = expireCompletedUntilLines(note.lines, today)
+      if (res.changed) {
+        updateNote(note.id, { lines: res.lines })
+      }
+    }
+  }, [updateNote])
+
+  useEffect(() => {
+    checkExpirations()
+  }, [checkExpirations, notes])
+
+  useEffect(() => {
+    const interval = setInterval(checkExpirations, 60000)
+    const onFocus = () => checkExpirations()
+    const onVisibility = () => { if (document.visibilityState === 'visible') checkExpirations() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    // midnight in Asia/Kolkata (IST = UTC+5:30)
+    const now = new Date()
+    const istMs = now.getTime() + 5.5 * 60 * 60 * 1000
+    const nextMidnightUtcMs = (Math.floor(istMs / 86400000) + 1) * 86400000 - 5.5 * 60 * 60 * 1000
+    let dailyInterval: ReturnType<typeof setInterval> | undefined
+    const midnightTimer = setTimeout(() => {
+      checkExpirations()
+      dailyInterval = setInterval(checkExpirations, 86400000)
+    }, Math.max(1000, nextMidnightUtcMs - now.getTime() + 1000))
+    return () => {
+      clearInterval(interval)
+      clearTimeout(midnightTimer)
+      if (dailyInterval) clearInterval(dailyInterval)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [checkExpirations])
   // Auto-expire trashed notes older than 30 days (clean once after load)
   useEffect(() => {
     if (!user || initialLoadDone.current) return
@@ -277,3 +329,10 @@ export function NotesProvider({ children }: { children: ReactNode }) {
 }
 
 export { TRASH_DAYS }
+
+
+
+
+
+
+

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Pin, Archive, Trash2, Palette, EyeOff, Eye, RotateCcw, X,
-  Image as ImageIcon, Bell, BellOff, Minimize2, Copy, ChevronDown, ChevronUp, PanelRight
+  Image as ImageIcon, Bell, BellOff, Minimize2, Copy, ChevronDown, ChevronUp, PanelRight,
+  Columns2, ListOrdered, Eraser
 } from 'lucide-react'
-import type { Note } from '@/lib/types'
+import type { Note, NoteLine } from '@/lib/types'
 import { useNotes } from '@/context/NotesContext'
 import { useTheme } from '@/context/ThemeContext'
 import { useSettings } from '@/context/SettingsContext'
@@ -13,6 +14,8 @@ import LineEditor from './LineEditor'
 import RemindersList from './RemindersList'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/context/AuthContext'
+import { contentLines, isSplit, setSplit, normalizeSplitSides, ensureSideHasLine, sortByPriority, nextPriority, markerLines, effectiveSide } from '@/lib/splitNote'
+import { emptyLine } from '@/lib/db'
 
 interface Props {
   note: Note
@@ -20,6 +23,11 @@ interface Props {
   onClose: () => void
   onAddToSidebar?: () => void
   sidebarWidth?: number
+}
+
+function hasRealContent(note: Note) {
+  const lines = contentLines(note.lines)
+  return note.title.trim() !== '' || lines.some((l) => l.text.trim() !== '') || !!note.image_url
 }
 
 export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, sidebarWidth = 0 }: Props) {
@@ -30,6 +38,9 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
   const [local, setLocal] = useState<Note>(note)
   const [showPalette, setShowPalette] = useState(false)
   const [collapseChecked, setCollapseChecked] = useState(false)
+  const [collapseCheckedHigh, setCollapseCheckedHigh] = useState(false)
+  const [collapseCheckedLow, setCollapseCheckedLow] = useState(false)
+  const [priorityMode, setPriorityMode] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const dirtyRef = useRef(false)
 
@@ -37,7 +48,6 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     if (!dirtyRef.current) setLocal(note)
   }, [note])
 
-  // body scroll lock when editor is open
   useEffect(() => {
     document.body.classList.add('editor-open')
     return () => document.body.classList.remove('editor-open')
@@ -52,9 +62,8 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
   const bg = noteBg(local.color, theme === 'dark')
   const bd = noteBorder(local.color, theme === 'dark')
 
-  const close = async (immediate = false) => {
-    const hasContent = local.title.trim() !== '' || local.lines.some((l) => l.text.trim() !== '') || local.image_url
-    if (!hasContent) {
+  const close = async () => {
+    if (!hasRealContent(local)) {
       try { await deleteForever(note.id) } catch { /* ignore */ }
       dirtyRef.current = false
       onClose()
@@ -76,35 +85,247 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
   }
 
   const toggleCheckAll = () => {
-    const tasks = local.lines.filter((l) => l.type === 'task')
+    const content = contentLines(local.lines)
+    const tasks = content.filter((l) => l.type === 'task')
     const allUnchecked = tasks.length > 0 && tasks.every((l) => !l.checked)
-    commit({
-      lines: local.lines.map((l) => (l.type === 'task' ? { ...l, checked: allUnchecked } : l))
+    const next = local.lines.map((l) => {
+      if (l.type !== 'task') return l
+      if (allUnchecked) return { ...l, checked: true }
+      // uncheck: clear completedUntil
+      const { completedUntil: _drop, ...rest } = l
+      return { ...rest, checked: false }
     })
+    commit({ lines: next })
   }
 
   const duplicate = () => {
     addNote({
       title: local.title + ' (copy)',
-      lines: local.lines.map((l) => ({ ...l, id: Math.random().toString(36).slice(2) })),
+      lines: local.lines.map((l) => {
+        if (l.id === '__split_meta__' || (l as any).split) return { ...l }
+        return { ...l, id: Math.random().toString(36).slice(2) }
+      }),
       color: local.color,
       is_reminder_note: false
     })
   }
 
+  const toggleSplit = () => {
+    const currentlySplit = isSplit(local.lines)
+    if (currentlySplit) {
+      commit({ lines: setSplit(local.lines, false) })
+    } else {
+      let next = setSplit(local.lines, true)
+      next = normalizeSplitSides(next)
+      next = ensureSideHasLine(next, 'high')
+      next = ensureSideHasLine(next, 'low')
+      commit({ lines: next })
+    }
+  }
+
+  const clearPriorities = () => {
+    commit({ lines: local.lines.map((l) => {
+      if (typeof l.priority !== 'number') return l
+      const { priority: _p, ...rest } = l as any
+      return rest as NoteLine
+    }) })
+  }
+
+  const handlePriorityPick = (lineId: string, side?: 'high' | 'low') => {
+    const line = local.lines.find((l) => l.id === lineId)
+    if (!line) return
+    if (line.checked) return
+    if (typeof line.priority === 'number') return
+    const scope = side ? contentLines(local.lines).filter((l) => effectiveSide(l) === side) : contentLines(local.lines)
+    const n = nextPriority(scope)
+    commit({ lines: local.lines.map((l) => (l.id === lineId ? { ...l, priority: n } : l)) })
+  }
+
   if (!local?.lines) return null
-  const hasTasks = local.lines.some((l) => l.type === 'task')
-  const textLines = local.lines.filter((l) => l.type !== 'task')
-  const uncheckedTasks = local.lines.filter((l) => l.type === 'task' && !l.checked)
-  const doneLines = local.lines.filter((l) => l.type === 'task' && l.checked)
-  const activeLines = [...textLines, ...uncheckedTasks]
+
+  const split = isSplit(local.lines)
+  const allContent = contentLines(local.lines)
+
+  const buildSections = (lines: NoteLine[]) => {
+    const textLines = lines.filter((l) => l.type !== 'task')
+    const uncheckedTasks = lines.filter((l) => l.type === 'task' && !l.checked)
+    const doneLines = lines.filter((l) => l.type === 'task' && l.checked)
+    // apply priority ordering to active lines (unchecked tasks + text) as requested
+    // keep text+unchecked together then sort by priority rules
+    const active = sortByPriority([...textLines, ...uncheckedTasks])
+    return { active, doneLines }
+  }
+
+  const renderColumn = (side: 'high' | 'low', label: string, collapse: boolean, setCollapse: (v: boolean) => void) => {
+    const sideLines = allContent.filter((l) => effectiveSide(l) === side)
+    const { active, doneLines } = buildSections(sideLines)
+    return (
+      <div className="min-w-0 flex-1 flex flex-col">
+        <div className="flex items-center gap-2 mb-2">
+          <div className={`text-xs font-bold uppercase tracking-wide ${side === 'high' ? 'text-amber-600 dark:text-amber-400' : 'text-sky-600 dark:text-sky-400'}`}>{label}</div>
+          <div className="flex-1 h-px bg-border" />
+        </div>
+        <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pr-1">
+          <LineEditor
+            lines={active}
+            showCheckboxes={local.show_checkboxes}
+            priorityMode={priorityMode}
+            onPriorityPick={(id) => handlePriorityPick(id, side)}
+            side={side}
+            onChange={(newActive) => commitSide(side, contentLines(newActive), doneLines)}
+          />
+          {doneLines.length > 0 && (
+            <div className="my-2">
+              <button
+                onClick={() => setCollapse(!collapse)}
+                className="w-full flex items-center gap-2 py-1.5 text-sm text-muted hover:text-text transition-colors"
+              >
+                <div className="flex-1 h-px bg-border" />
+                <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap">
+                  {collapse ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  ✓ {doneLines.length} completed
+                </span>
+                <div className="flex-1 h-px bg-border" />
+              </button>
+            </div>
+          )}
+          <AnimatePresence initial={false}>
+            {doneLines.length > 0 && !collapse && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }}>
+                <LineEditor
+                  lines={doneLines}
+                  showCheckboxes={local.show_checkboxes}
+                  priorityMode={priorityMode}
+                  onPriorityPick={(id) => handlePriorityPick(id, side)}
+                  side={side}
+                  onChange={(newDone) => {
+                    commitSide(side, active, contentLines(newDone))
+                  }}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    )
+  }
+
+  const commitSide = (side: 'high' | 'low', newActive: NoteLine[], newDone: NoteLine[]) => {
+    const markers = markerLines(local.lines)
+    const otherSide = contentLines(local.lines)
+      .filter((l) => effectiveSide(l) !== side)
+      .map((l) => (l.side ? l : { ...l, side: 'high' as const }))
+    const sideCombined = [...newActive, ...newDone].map((l) => ({ ...l, side }))
+    const high = side === 'high' ? sideCombined : otherSide
+    const low = side === 'low' ? sideCombined : otherSide.filter((l) => effectiveSide(l) === 'low')
+    commit({ lines: [...markers, ...high, ...low] })
+  }
+
+  // non-split sections
+  const { active: activeLines, doneLines } = buildSections(allContent)
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 640
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
   const desktop = vw >= 640
+  const editorMaxW = split ? (desktop ? 'max-w-[1000px]' : 'max-w-[100vw]') : 'max-w-2xl'
+
+  const toolbar = (isMobile: boolean) => (
+    <>
+      <Tool title={local.archived ? 'Unarchive' : 'Archive'} onClick={() => { commit({ archived: !local.archived }); close() }}>
+        <Archive size={18} />
+      </Tool>
+      <Tool title="Move to trash" onClick={() => { if (note.pinned && !window.confirm('This note is pinned. Move it to trash?')) return; trashNote(note.id); dirtyRef.current = false; onClose() }}><Trash2 size={18} /></Tool>
+      <Tool title="Add image" onClick={() => fileRef.current?.click()}><ImageIcon size={18} /></Tool>
+      <Tool title={local.is_reminder_note ? 'Disable reminders' : 'Enable reminders'} onClick={() => commit({ is_reminder_note: !local.is_reminder_note })}>
+        {local.is_reminder_note ? <Bell size={18} className="text-amber-500" /> : <BellOff size={18} />}
+      </Tool>
+      <Tool title={local.show_checkboxes ? 'Hide checkboxes' : 'Show checkboxes'} onClick={() => commit({ show_checkboxes: !local.show_checkboxes })}>
+        {local.show_checkboxes ? <Eye size={18} /> : <EyeOff size={18} />}
+      </Tool>
+      <Tool title="Toggle check all" onClick={toggleCheckAll}><RotateCcw size={18} /></Tool>
+      <Tool title="Duplicate note" onClick={duplicate}><Copy size={18} /></Tool>
+      <Tool title={local.collapsed ? 'Expand default' : 'Collapse by default'} onClick={() => commit({ collapsed: !local.collapsed })}>
+        <Minimize2 size={18} />
+      </Tool>
+      <Tool title="Color" onClick={() => setShowPalette((s) => !s)}><Palette size={18} /></Tool>
+      <Tool title={split ? 'Remove split' : 'Split into high focus / low focus'} onClick={toggleSplit}>
+        <Columns2 size={18} className={split ? 'text-amber-500' : ''} />
+      </Tool>
+      <Tool title={priorityMode ? 'Exit priority mode' : 'Set priority'} onClick={() => setPriorityMode((m) => !m)}>
+        <ListOrdered size={18} className={priorityMode ? 'text-amber-500' : ''} />
+      </Tool>
+      <Tool title="Reset priority" onClick={clearPriorities}><Eraser size={18} /></Tool>
+      {!isMobile && onAddToSidebar && <Tool title="Pin to sidebar" onClick={() => { onAddToSidebar(); close() }}><PanelRight size={18} /></Tool>}
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onImage(e.target.files[0])} />
+    </>
+  )
+
+  const bodyContent = () => (
+    <>
+      {priorityMode && (
+        <div className="mb-2 px-2 py-1.5 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-medium">
+          Priority mode: tap lines in order
+        </div>
+      )}
+      {split ? (
+        <div className="flex gap-3 min-h-0" style={{ minHeight: 120 }}>
+          {renderColumn('high', 'High focus', collapseCheckedHigh, setCollapseCheckedHigh)}
+          <div className="w-px bg-border self-stretch shrink-0" />
+          {renderColumn('low', 'Low focus', collapseCheckedLow, setCollapseCheckedLow)}
+        </div>
+      ) : (
+        <>
+          <LineEditor
+            lines={activeLines}
+            showCheckboxes={local.show_checkboxes}
+            priorityMode={priorityMode}
+            onPriorityPick={(id) => handlePriorityPick(id)}
+            onChange={(newActive) => {
+              commit({ lines: [...markerLines(local.lines), ...contentLines(newActive), ...doneLines] })
+            }}
+          />
+
+          {doneLines.length > 0 && (
+            <div className="my-2">
+              <button
+                onClick={() => setCollapseChecked((c) => !c)}
+                className="w-full flex items-center gap-2 py-1.5 text-sm text-muted hover:text-text transition-colors"
+              >
+                <div className="flex-1 h-px bg-border" />
+                <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap">
+                  {collapseChecked ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  ✓ {doneLines.length} completed
+                </span>
+                <div className="flex-1 h-px bg-border" />
+              </button>
+            </div>
+          )}
+
+          <AnimatePresence initial={false}>
+            {doneLines.length > 0 && !collapseChecked && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2 }}
+              >
+                <LineEditor
+                  lines={doneLines}
+                  showCheckboxes={local.show_checkboxes}
+                  priorityMode={priorityMode}
+                  onPriorityPick={(id) => handlePriorityPick(id)}
+                  onChange={(newDone) => commit({ lines: [...markerLines(local.lines), ...activeLines, ...contentLines(newDone)] })}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </>
+      )}
+      {local.is_reminder_note && <div className="mt-3"><RemindersList noteId={note.id} /></div>}
+    </>
+  )
 
   if (!desktop) {
-    // MOBILE: full-screen, no animation, no sidebar offset
     return (
       <>
         <div
@@ -112,7 +333,6 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
           className="fixed inset-0 z-[52] bg-bg flex flex-col overflow-hidden"
           style={{ top: 0, height: '100dvh' }}
         >
-          {/* image */}
           {local.image_url && (
             <div className="relative shrink-0">
               <img src={local.image_url} alt="" className="w-full max-h-48 object-cover" />
@@ -123,9 +343,8 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
             </div>
           )}
 
-          {/* top row: back + pin */}
           <div className="flex items-center px-3 pt-3 pb-1 shrink-0 safe-top">
-            <button onClick={() => close(true)} className="p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center mr-1">
+            <button onClick={() => close()} className="p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center mr-1">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
             <input
@@ -141,73 +360,12 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
             ><Pin size={18} fill={local.pinned ? 'currentColor' : 'none'} /></button>
           </div>
 
-          {/* body */}
           <div className="px-3 py-2 flex-1 min-h-0 overflow-y-auto">
-            <LineEditor
-              lines={activeLines}
-              showCheckboxes={local.show_checkboxes}
-              onChange={(newActive) => {
-                commit({ lines: [...newActive, ...doneLines] })
-              }}
-            />
-
-            {hasTasks && doneLines.length > 0 && (
-              <div className="my-2">
-                <button
-                  onClick={() => setCollapseChecked((c) => !c)}
-                  className="w-full flex items-center gap-2 py-1.5 text-sm text-muted hover:text-text transition-colors"
-                >
-                  <div className="flex-1 h-px bg-border" />
-                  <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap">
-                    {collapseChecked ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-                    ✓ {doneLines.length} completed
-                  </span>
-                  <div className="flex-1 h-px bg-border" />
-                </button>
-              </div>
-            )}
-
-            <AnimatePresence initial={false}>
-              {hasTasks && doneLines.length > 0 && !collapseChecked && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <LineEditor
-                    lines={doneLines}
-                    showCheckboxes={local.show_checkboxes}
-                    onChange={(newDone) => commit({ lines: [...activeLines, ...newDone] })}
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {local.is_reminder_note && <div className="mt-3"><RemindersList noteId={note.id} /></div>}
+            {bodyContent()}
           </div>
 
-          {/* toolbar */}
           <div className="flex items-center gap-1 px-3 py-2 border-t border-black/5 dark:border-white/5 flex-wrap flex-shrink-0 safe-bottom">
-            <Tool title={local.archived ? 'Unarchive' : 'Archive'} onClick={() => { commit({ archived: !local.archived }); close() }}>
-              <Archive size={18} />
-            </Tool>
-            <Tool title="Move to trash" onClick={() => { if (note.pinned && !window.confirm('This note is pinned. Move it to trash?')) return; trashNote(note.id); dirtyRef.current = false; onClose() }}><Trash2 size={18} /></Tool>
-            <Tool title="Add image" onClick={() => fileRef.current?.click()}><ImageIcon size={18} /></Tool>
-            <Tool title={local.is_reminder_note ? 'Disable reminders' : 'Enable reminders'} onClick={() => commit({ is_reminder_note: !local.is_reminder_note })}>
-              {local.is_reminder_note ? <Bell size={18} className="text-amber-500" /> : <BellOff size={18} />}
-            </Tool>
-            <Tool title={local.show_checkboxes ? 'Hide checkboxes' : 'Show checkboxes'} onClick={() => commit({ show_checkboxes: !local.show_checkboxes })}>
-              {local.show_checkboxes ? <Eye size={18} /> : <EyeOff size={18} />}
-            </Tool>
-            <Tool title="Toggle check all" onClick={toggleCheckAll}><RotateCcw size={18} /></Tool>
-            <Tool title="Duplicate note" onClick={duplicate}><Copy size={18} /></Tool>
-            <Tool title={local.collapsed ? 'Expand default' : 'Collapse by default'} onClick={() => commit({ collapsed: !local.collapsed })}>
-              <Minimize2 size={18} />
-            </Tool>
-            <Tool title="Color" onClick={() => setShowPalette((s) => !s)}><Palette size={18} /></Tool>
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onImage(e.target.files[0])} />
-
+            {toolbar(true)}
             <div className="ml-auto flex items-center gap-1">
               <button onClick={() => close()} className="text-sm font-medium px-4 py-2.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition-colors min-h-[44px]">
                 Done
@@ -237,8 +395,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     )
   }
 
-  // DESKTOP: original animated layout with sidebar offset
-  const editorW = Math.min(640, vw - 32)
+  const editorW = split ? Math.min(1000, vw - 32 - sidebarWidth) : Math.min(640, vw - 32)
 
   let initial: Record<string, any>
   let animate: Record<string, any>
@@ -252,14 +409,14 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     const startTop = cy - noteRect.height / 2
     const startLeft = cx - editorW * s / 2
     const endTop = desktop ? '50%' : 48
-    const endLeft = (vw - editorW) / 2
+    const endLeft = (vw - sidebarWidth - editorW) / 2
 
     initial = { position: 'fixed' as const, top: startTop, left: startLeft, width: editorW, scale: s, borderRadius: 12, opacity: 1 }
     animate = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-50%' : 0, scale: 1, borderRadius: 16, opacity: 1 }
     exit = { position: 'fixed' as const, top: startTop, left: startLeft, width: editorW, scale: s, borderRadius: 12, opacity: 0 }
   } else {
     const endTop = desktop ? '50%' : 48
-    const endLeft = (vw - editorW) / 2
+    const endLeft = (vw - sidebarWidth - editorW) / 2
     initial = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-40%' : 40, scale: 0.92, opacity: 0 }
     animate = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-50%' : 0, scale: 1, opacity: 1 }
     exit = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-45%' : 20, scale: 0.94, opacity: 0 }
@@ -267,7 +424,6 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
 
   return (
     <>
-      {/* backdrop — z-50, stops before sidebar */}
       <motion.div
         className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
         style={{ right: sidebarWidth }}
@@ -275,15 +431,14 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.15 }}
-        onClick={() => close(true)}
+        onClick={() => close()}
       />
 
-      {/* content card — z-[52], centered in area left of sidebar */}
-      <div className="fixed inset-0 z-[52] pointer-events-none" style={{ right: sidebarWidth }} onClick={() => close(true)}>
+      <div className="fixed inset-0 z-[52] pointer-events-none" style={{ right: sidebarWidth }} onClick={() => close()}>
         <div className="w-full h-full flex items-center justify-center p-4">
           <motion.div
             data-note-editor
-            className="pointer-events-auto w-full max-w-2xl flex flex-col max-h-[calc(100dvh-6rem)] sm:max-h-[85vh] overflow-hidden"
+            className={`pointer-events-auto w-full ${editorMaxW} flex flex-col max-h-[calc(100dvh-6rem)] sm:max-h-[85vh] overflow-hidden`}
             style={{ backgroundColor: bg, borderColor: bd, borderWidth: 1 }}
             initial={initial}
             animate={animate}
@@ -291,130 +446,62 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             onClick={(e) => e.stopPropagation()}
           >
-        {/* image */}
-        {local.image_url && (
-          <div className="relative">
-            <img src={local.image_url} alt="" className="w-full max-h-56 object-cover" />
-            <button
-              onClick={() => commit({ image_url: null })}
-              className="absolute top-2 right-2 bg-black/50 text-white rounded-full p-1"
-            ><X size={14} /></button>
-          </div>
-        )}
+            {local.image_url && (
+              <div className="relative">
+                <img src={local.image_url} alt="" className="w-full max-h-56 object-cover" />
+                <button
+                  onClick={() => commit({ image_url: null })}
+                  className="absolute top-2 right-2 bg-black/50 text-white rounded-full p-1"
+                ><X size={14} /></button>
+              </div>
+            )}
 
-        {/* top row: pin */}
-        <div className="flex items-center justify-between px-3 pt-3">
-          <input
-            value={local.title}
-            onChange={(e) => commit({ title: e.target.value })}
-            placeholder="Title"
-            className="line-input font-semibold flex-1"
-            style={{ fontSize: settings.headingFontSize }}
-          />
-          <button
-            onClick={() => commit({ pinned: !local.pinned })}
-            className={`p-2 rounded-full transition-colors ${local.pinned ? 'text-amber-500' : 'text-muted/60 hover:text-amber-500'}`}
-          ><Pin size={18} fill={local.pinned ? 'currentColor' : 'none'} /></button>
-        </div>
-
-        {/* body */}
-        <div className="px-3 py-2 flex-1 min-h-0 overflow-y-auto">
-          {/* Active lines: text/headings first, then unchecked tasks */}
-          <LineEditor
-            lines={activeLines}
-            showCheckboxes={local.show_checkboxes}
-            onChange={(newActive) => {
-              commit({ lines: [...newActive, ...doneLines] })
-            }}
-          />
-
-          {/* Checked section divider */}
-          {hasTasks && doneLines.length > 0 && (
-            <div className="my-2">
+            <div className="flex items-center justify-between px-3 pt-3">
+              <input
+                value={local.title}
+                onChange={(e) => commit({ title: e.target.value })}
+                placeholder="Title"
+                className="line-input font-semibold flex-1"
+                style={{ fontSize: settings.headingFontSize }}
+              />
               <button
-                onClick={() => setCollapseChecked((c) => !c)}
-                className="w-full flex items-center gap-2 py-1.5 text-sm text-muted hover:text-text transition-colors"
-              >
-                <div className="flex-1 h-px bg-border" />
-                <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap">
-                  {collapseChecked ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-                  ✓ {doneLines.length} completed
-                </span>
-                <div className="flex-1 h-px bg-border" />
-              </button>
+                onClick={() => commit({ pinned: !local.pinned })}
+                className={`p-2 rounded-full transition-colors ${local.pinned ? 'text-amber-500' : 'text-muted/60 hover:text-amber-500'}`}
+              ><Pin size={18} fill={local.pinned ? 'currentColor' : 'none'} /></button>
             </div>
-          )}
 
-          {/* Done lines: checked tasks (collapsible) */}
-          <AnimatePresence initial={false}>
-            {hasTasks && doneLines.length > 0 && !collapseChecked && (
+            <div className="px-3 py-2 flex-1 min-h-0 overflow-y-auto">
+              {bodyContent()}
+            </div>
+
+            <div className="flex items-center gap-1 px-3 py-2 border-t border-black/5 dark:border-white/5 flex-wrap flex-shrink-0">
+              {toolbar(false)}
+              <div className="ml-auto flex items-center gap-1">
+                <button onClick={() => close()} className="text-sm font-medium px-4 py-2.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition-colors min-h-[44px]">
+                  Done
+                </button>
+              </div>
+            </div>
+
+            {showPalette && (
               <motion.div
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.2 }}
+                className="px-4 pb-3 flex flex-wrap gap-2"
               >
-                <LineEditor
-                  lines={doneLines}
-                  showCheckboxes={local.show_checkboxes}
-                  onChange={(newDone) => commit({ lines: [...activeLines, ...newDone] })}
-                />
+                {COLOR_ORDER.map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => { commit({ color: c }); setShowPalette(false) }}
+                    className="w-9 h-9 rounded-full border-2 transition-transform hover:scale-110"
+                    style={{ backgroundColor: theme === 'dark' ? NOTE_COLORS[c].dark : NOTE_COLORS[c].light, borderColor: local.color === c ? '#f59e0b' : 'transparent' }}
+                    title={NOTE_COLORS[c].name}
+                  />
+                ))}
               </motion.div>
             )}
-          </AnimatePresence>
-
-          {local.is_reminder_note && <div className="mt-3"><RemindersList noteId={note.id} /></div>}
-        </div>
-
-        {/* toolbar */}
-        <div className="flex items-center gap-1 px-3 py-2 border-t border-black/5 dark:border-white/5 flex-wrap flex-shrink-0">
-          <Tool title={local.archived ? 'Unarchive' : 'Archive'} onClick={() => { commit({ archived: !local.archived }); close() }}>
-            <Archive size={18} />
-          </Tool>
-          <Tool title="Move to trash" onClick={() => { if (note.pinned && !window.confirm('This note is pinned. Move it to trash?')) return; trashNote(note.id); dirtyRef.current = false; onClose() }}><Trash2 size={18} /></Tool>
-          <Tool title="Add image" onClick={() => fileRef.current?.click()}><ImageIcon size={18} /></Tool>
-          <Tool title={local.is_reminder_note ? 'Disable reminders' : 'Enable reminders'} onClick={() => commit({ is_reminder_note: !local.is_reminder_note })}>
-            {local.is_reminder_note ? <Bell size={18} className="text-amber-500" /> : <BellOff size={18} />}
-          </Tool>
-          <Tool title={local.show_checkboxes ? 'Hide checkboxes' : 'Show checkboxes'} onClick={() => commit({ show_checkboxes: !local.show_checkboxes })}>
-            {local.show_checkboxes ? <Eye size={18} /> : <EyeOff size={18} />}
-          </Tool>
-          <Tool title="Toggle check all" onClick={toggleCheckAll}><RotateCcw size={18} /></Tool>
-          <Tool title="Duplicate note" onClick={duplicate}><Copy size={18} /></Tool>
-          <Tool title={local.collapsed ? 'Expand default' : 'Collapse by default'} onClick={() => commit({ collapsed: !local.collapsed })}>
-            <Minimize2 size={18} />
-          </Tool>
-          <Tool title="Color" onClick={() => setShowPalette((s) => !s)}><Palette size={18} /></Tool>
-          {onAddToSidebar && <Tool title="Pin to sidebar" onClick={() => { onAddToSidebar(); close() }}><PanelRight size={18} /></Tool>}
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onImage(e.target.files[0])} />
-
-          <div className="ml-auto flex items-center gap-1">
-            <button onClick={() => close()} className="text-sm font-medium px-4 py-2.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition-colors min-h-[44px]">
-              Done
-            </button>
-          </div>
-        </div>
-
-        {/* color palette */}
-        {showPalette && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            className="px-4 pb-3 flex flex-wrap gap-2"
-          >
-            {COLOR_ORDER.map((c) => (
-              <button
-                key={c}
-                onClick={() => { commit({ color: c }); setShowPalette(false) }}
-                className="w-9 h-9 rounded-full border-2 transition-transform hover:scale-110"
-                style={{ backgroundColor: theme === 'dark' ? NOTE_COLORS[c].dark : NOTE_COLORS[c].light, borderColor: local.color === c ? '#f59e0b' : 'transparent' }}
-                title={NOTE_COLORS[c].name}
-              />
-            ))}
           </motion.div>
-        )}
-      </motion.div>
-      </div>
+        </div>
       </div>
     </>
   )
@@ -427,3 +514,6 @@ function Tool({ children, title, onClick }: { children: React.ReactNode; title: 
     </button>
   )
 }
+
+
+
