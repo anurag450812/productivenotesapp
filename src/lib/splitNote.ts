@@ -49,7 +49,7 @@ export function ensureSideHasLine(lines: NoteLine[], side: 'high' | 'low'): Note
   const content = contentLines(lines)
   const sideLines = content.filter((l) => l.side === side)
   if (sideLines.length > 0) return lines
-  const nl = { ...emptyLine('text'), side }
+  const nl = { ...emptyLine('task'), side }
   // insert after last line of the other side / marker
   const markers = markerLines(lines)
   if (side === 'high') {
@@ -102,16 +102,36 @@ export function isExpiredCompletedUntil(line: NoteLine, today: string): boolean 
 }
 
 export function expireCompletedUntilLines(lines: NoteLine[], today: string): { lines: NoteLine[]; changed: boolean } {
-  let changed = false
-  const next = lines.map((l) => {
-    if (isExpiredCompletedUntil(l, today)) {
-      changed = true
-      const { completedUntil: _drop, ...rest } = l
-      return { ...rest, checked: false }
-    }
-    return l
+  return { lines, changed: false }
+}
+
+function compareDates(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+export function sortActiveLines(lines: NoteLine[]): NoteLine[] {
+  const withPriority: { line: NoteLine; idx: number }[] = []
+  const withDate: { line: NoteLine; idx: number }[] = []
+  const rest: NoteLine[] = []
+  lines.forEach((line, idx) => {
+    if (typeof line.priority === 'number' && !Number.isNaN(line.priority)) withPriority.push({ line, idx })
+    else if (line.completedUntil) withDate.push({ line, idx })
+    else rest.push(line)
   })
-  return { lines: next, changed }
+  withPriority.sort((a, b) => (a.line.priority! - b.line.priority!) || (a.idx - b.idx))
+  withDate.sort((a, b) => compareDates(a.line.completedUntil!, b.line.completedUntil!) || (a.idx - b.idx))
+  return [...withPriority.map((x) => x.line), ...withDate.map((x) => x.line), ...rest]
+}
+
+export function sortCompletedLines(lines: NoteLine[]): NoteLine[] {
+  const withDate: { line: NoteLine; idx: number }[] = []
+  const rest: NoteLine[] = []
+  lines.forEach((line, idx) => {
+    if (line.completedUntil) withDate.push({ line, idx })
+    else rest.push(line)
+  })
+  withDate.sort((a, b) => compareDates(a.line.completedUntil!, b.line.completedUntil!) || (a.idx - b.idx))
+  return [...withDate.map((x) => x.line), ...rest]
 }
 
 

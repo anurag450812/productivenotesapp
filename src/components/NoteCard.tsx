@@ -9,7 +9,7 @@ import { useTheme } from '@/context/ThemeContext'
 import { useSettings } from '@/context/SettingsContext'
 import { noteBg, noteBorder } from '@/lib/colors'
 import { relativeLabel } from '@/lib/reminders'
-import { contentLines, formatShortDate } from '@/lib/splitNote'
+import { contentLines, formatShortDate, sortActiveLines, sortCompletedLines } from '@/lib/splitNote'
 
 interface Props {
   note: Note
@@ -50,8 +50,12 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
   }
 
   const nonEmptyLines = contentLines(note.lines).filter((l) => l.text.trim() !== '')
-  const heading = note.title || nonEmptyLines.find((l) => l.type === 'heading')?.text || nonEmptyLines[0]?.text || 'New note'
-  const previewLines = note.collapsed ? [] : nonEmptyLines.slice(0, note.title ? 6 : 7)
+  const orderedLines = [
+    ...sortActiveLines(nonEmptyLines.filter((l) => !(l.type === 'task' && l.checked))),
+    ...sortCompletedLines(nonEmptyLines.filter((l) => l.type === 'task' && l.checked)),
+  ]
+  const heading = note.title || orderedLines.find((l) => l.type === 'heading')?.text || orderedLines[0]?.text || 'New note'
+  const previewLines = note.collapsed ? [] : orderedLines.slice(0, note.title ? 6 : 7)
 
   const startPress = () => {
     pressed.current = false
@@ -172,7 +176,7 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
                   {typeof l.priority === 'number' && (
                     <span className="shrink-0 text-[11px] font-bold text-amber-600 dark:text-amber-400">{l.priority}.</span>
                   )}
-                  {l.type === 'task' && l.checked && l.completedUntil && (
+                  {l.completedUntil && (
                     <span className="shrink-0 text-[10px] font-semibold text-amber-600 dark:text-amber-400">{formatShortDate(l.completedUntil)}</span>
                   )}
                   <span className="truncate">{l.text}</span>

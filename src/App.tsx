@@ -244,8 +244,7 @@ export default function App() {
     const n = notes.find((x) => x.id === id)
     if (n) updateNote(id, { lines: n.lines.map((l) => {
       if (l.type !== 'task') return l
-      const { completedUntil: _drop, ...rest } = l
-      return { ...rest, checked: false }
+      return { ...l, checked: false }
     }) })
   }
   const enterSelectMode = () => { setSelectMode(true); setSelected(new Set()) }

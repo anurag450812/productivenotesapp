@@ -9,7 +9,7 @@ import type { Note, NoteLine } from '@/lib/types'
 import { useTheme } from '@/context/ThemeContext'
 import { noteBg, noteBorder } from '@/lib/colors'
 import LineEditor from './LineEditor'
-import { contentLines } from '@/lib/splitNote'
+import { contentLines, markerLines, sortActiveLines, sortCompletedLines } from '@/lib/splitNote'
 
 interface Props {
   open: boolean
@@ -197,6 +197,14 @@ function SortableSidebarCard({
   }
 
   const heading = note.title || contentLines(note.lines).find((l) => l.text.trim())?.text || 'Untitled'
+  const markers = markerLines(note.lines)
+  const visibleLines = contentLines(note.lines)
+  const displayLines = [
+    ...markers,
+    ...sortActiveLines(visibleLines.filter((l) => !(l.type === 'task' && l.checked))),
+    ...sortCompletedLines(visibleLines.filter((l) => l.type === 'task' && l.checked)),
+  ]
+  const defaultLineType: 'task' | 'text' = visibleLines.length > 0 && visibleLines.every((l) => l.type !== 'task') ? 'text' : 'task'
 
   const handleLinesChange = (newLines: NoteLine[]) => {
     onUpdateNote?.(note.id, { lines: newLines })
@@ -257,9 +265,10 @@ function SortableSidebarCard({
             >
               <div className="px-2 pb-2 border-t border-black/5 dark:border-white/5 pt-2">
                 <LineEditor
-                  lines={note.lines}
+                  lines={displayLines}
                   showCheckboxes={note.show_checkboxes}
                   side="high"
+                  defaultLineType={defaultLineType}
                   onChange={(newLines) => handleLinesChange(newLines)}
                 />
               </div>

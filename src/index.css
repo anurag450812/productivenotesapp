@@ -51,6 +51,7 @@ body.editor-open {
   color: inherit;
   padding: 2px 0;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .line-input::placeholder { color: rgb(var(--c-muted)); opacity: 0.7; }
 

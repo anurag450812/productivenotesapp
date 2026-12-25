@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Pin, Archive, Trash2, Palette, EyeOff, Eye, RotateCcw, X,
   Image as ImageIcon, Bell, BellOff, Minimize2, Copy, ChevronDown, ChevronUp, PanelRight,
-  Columns2, ListOrdered, Eraser
+  Columns2, ListOrdered, Eraser, Type, ListChecks
 } from 'lucide-react'
 import type { Note, NoteLine } from '@/lib/types'
 import { useNotes } from '@/context/NotesContext'
@@ -14,8 +14,7 @@ import LineEditor from './LineEditor'
 import RemindersList from './RemindersList'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/context/AuthContext'
-import { contentLines, isSplit, setSplit, normalizeSplitSides, ensureSideHasLine, sortByPriority, nextPriority, markerLines, effectiveSide } from '@/lib/splitNote'
-import { emptyLine } from '@/lib/db'
+import { contentLines, isSplit, setSplit, normalizeSplitSides, ensureSideHasLine, sortActiveLines, sortCompletedLines, nextPriority, markerLines, effectiveSide, SPLIT_MARKER_ID } from '@/lib/splitNote'
 
 interface Props {
   note: Note
@@ -90,12 +89,20 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     const allUnchecked = tasks.length > 0 && tasks.every((l) => !l.checked)
     const next = local.lines.map((l) => {
       if (l.type !== 'task') return l
-      if (allUnchecked) return { ...l, checked: true }
-      // uncheck: clear completedUntil
-      const { completedUntil: _drop, ...rest } = l
-      return { ...rest, checked: false }
+      return { ...l, checked: allUnchecked }
     })
     commit({ lines: next })
+  }
+
+  const switchAllLineTypes = () => {
+    const content = contentLines(local.lines)
+    const allTask = content.length > 0 && content.every((l) => l.type === 'task')
+    const target = allTask ? 'text' : 'task'
+    commit({ lines: local.lines.map((l) => {
+      if (l.id === SPLIT_MARKER_ID || (l as any).split) return l
+      if (target === 'task') return { ...l, type: 'task' as const, checked: l.checked ?? false }
+      return { ...l, type: 'text' as const }
+    }) })
   }
 
   const duplicate = () => {
@@ -145,14 +152,14 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
 
   const split = isSplit(local.lines)
   const allContent = contentLines(local.lines)
+  const allTask = allContent.length > 0 && allContent.every((l) => l.type === 'task')
+  const noteDefaultLineType: 'task' | 'text' = allContent.length > 0 && allContent.every((l) => l.type !== 'task') ? 'text' : 'task'
 
   const buildSections = (lines: NoteLine[]) => {
     const textLines = lines.filter((l) => l.type !== 'task')
     const uncheckedTasks = lines.filter((l) => l.type === 'task' && !l.checked)
-    const doneLines = lines.filter((l) => l.type === 'task' && l.checked)
-    // apply priority ordering to active lines (unchecked tasks + text) as requested
-    // keep text+unchecked together then sort by priority rules
-    const active = sortByPriority([...textLines, ...uncheckedTasks])
+    const doneLines = sortCompletedLines(lines.filter((l) => l.type === 'task' && l.checked))
+    const active = sortActiveLines([...textLines, ...uncheckedTasks])
     return { active, doneLines }
   }
 
@@ -160,7 +167,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     const sideLines = allContent.filter((l) => effectiveSide(l) === side)
     const { active, doneLines } = buildSections(sideLines)
     return (
-      <div className="min-w-0 flex-1 flex flex-col">
+      <div className={`min-w-0 ${side === 'high' ? 'flex-[13]' : 'flex-[7]'} flex flex-col`}>
         <div className="flex items-center gap-2 mb-2">
           <div className={`text-xs font-bold uppercase tracking-wide ${side === 'high' ? 'text-amber-600 dark:text-amber-400' : 'text-sky-600 dark:text-sky-400'}`}>{label}</div>
           <div className="flex-1 h-px bg-border" />
@@ -172,6 +179,8 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
             priorityMode={priorityMode}
             onPriorityPick={(id) => handlePriorityPick(id, side)}
             side={side}
+            defaultLineType={noteDefaultLineType}
+            compact
             onChange={(newActive) => commitSide(side, contentLines(newActive), doneLines)}
           />
           {doneLines.length > 0 && (
@@ -198,6 +207,8 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
                   priorityMode={priorityMode}
                   onPriorityPick={(id) => handlePriorityPick(id, side)}
                   side={side}
+                  defaultLineType={noteDefaultLineType}
+                  compact
                   onChange={(newDone) => {
                     commitSide(side, active, contentLines(newDone))
                   }}
@@ -243,6 +254,9 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
         {local.show_checkboxes ? <Eye size={18} /> : <EyeOff size={18} />}
       </Tool>
       <Tool title="Toggle check all" onClick={toggleCheckAll}><RotateCcw size={18} /></Tool>
+      <Tool title={allTask ? 'Switch all lines to text' : 'Switch all lines to checkboxes'} onClick={switchAllLineTypes}>
+        {allTask ? <Type size={18} /> : <ListChecks size={18} />}
+      </Tool>
       <Tool title="Duplicate note" onClick={duplicate}><Copy size={18} /></Tool>
       <Tool title={local.collapsed ? 'Expand default' : 'Collapse by default'} onClick={() => commit({ collapsed: !local.collapsed })}>
         <Minimize2 size={18} />
@@ -280,6 +294,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
             showCheckboxes={local.show_checkboxes}
             priorityMode={priorityMode}
             onPriorityPick={(id) => handlePriorityPick(id)}
+            defaultLineType={noteDefaultLineType}
             onChange={(newActive) => {
               commit({ lines: [...markerLines(local.lines), ...contentLines(newActive), ...doneLines] })
             }}
@@ -314,6 +329,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
                   showCheckboxes={local.show_checkboxes}
                   priorityMode={priorityMode}
                   onPriorityPick={(id) => handlePriorityPick(id)}
+                  defaultLineType={noteDefaultLineType}
                   onChange={(newDone) => commit({ lines: [...markerLines(local.lines), ...activeLines, ...contentLines(newDone)] })}
                 />
               </motion.div>

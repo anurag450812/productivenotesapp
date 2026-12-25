@@ -6,7 +6,7 @@ function newId() {
   return nanoid(12)
 }
 
-export function emptyLine(type: NoteLine['type'] = 'text'): NoteLine {
+export function emptyLine(type: NoteLine['type'] = 'task'): NoteLine {
   return { id: newId(), type, text: '', checked: false }
 }
 
@@ -16,7 +16,7 @@ export function createBlankNote(userId: string, overrides: Partial<Note> = {}): 
     id: newId(),
     user_id: userId,
     title: '',
-    lines: [emptyLine('text')],
+    lines: [emptyLine('task')],
     color: 'default',
     pinned: false,
     archived: false,
