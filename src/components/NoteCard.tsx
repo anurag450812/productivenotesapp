@@ -150,7 +150,7 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
 
         <h3
           className={`font-semibold leading-snug ${note.collapsed ? '' : 'mb-1'} ${isList ? '' : ''}`}
-          style={{ fontSize: settings.headingFontSize }}
+          style={{ fontSize: `calc(${settings.headingFontSize}px * var(--note-zoom, 1))` }}
         >
           {heading}
         </h3>
@@ -160,7 +160,7 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
             {note.image_url && (
               <img src={note.image_url} alt="" className="w-full max-h-32 object-cover rounded-lg my-1.5" />
             )}
-            <div className="text-sm text-text/85 space-y-0">
+            <div className="text-text/85 space-y-0" style={{ fontSize: 'calc(0.875rem * var(--note-zoom, 1))' }}>
               {previewLines.map((l) => (
                 <div
                   key={l.id}
@@ -169,15 +169,15 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
                   } ${l.type === 'task' && l.checked ? 'line-through text-muted' : ''}`}
                 >
                   {l.type === 'task' && note.show_checkboxes && (
-                    <span className={`w-3 h-3 mt-px rounded-sm border flex items-center justify-center shrink-0 ${l.checked ? 'bg-amber-500 border-amber-500' : 'border-muted/50'}`}>
+                    <span className="mt-px rounded-sm border flex items-center justify-center shrink-0" style={{ width: 'calc(0.75rem * var(--note-zoom, 1))', height: 'calc(0.75rem * var(--note-zoom, 1))', backgroundColor: l.checked ? '#f59e0b' : undefined, borderColor: l.checked ? '#f59e0b' : undefined }}>
                       {l.checked && <Check size={9} strokeWidth={3} className="text-white" />}
                     </span>
                   )}
                   {typeof l.priority === 'number' && (
-                    <span className="shrink-0 text-[11px] font-bold text-amber-600 dark:text-amber-400">{l.priority}.</span>
+                    <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(11px * var(--note-zoom, 1))' }}>{l.priority}.</span>
                   )}
                   {l.completedUntil && (
-                    <span className="shrink-0 text-[10px] font-semibold text-amber-600 dark:text-amber-400">{formatShortDate(l.completedUntil)}</span>
+                    <span className="shrink-0 font-semibold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(10px * var(--note-zoom, 1))' }}>{formatShortDate(l.completedUntil)}</span>
                   )}
                   <span className="truncate">{l.text}</span>
                 </div>

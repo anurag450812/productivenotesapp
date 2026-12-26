@@ -2,7 +2,8 @@ import { useMemo, useRef, useState, useEffect, useCallback } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Search, LayoutGrid, List, Sun, Moon, Archive, Trash2, NotebookPen,
-  Bell, X, Pin, RotateCcw, FileX2, Plus, CheckSquare, Settings, Check, Monitor, PanelRight
+  Bell, X, Pin, RotateCcw, FileX2, Plus, CheckSquare, Settings, Check, Monitor, PanelRight,
+  ZoomIn, ZoomOut
 } from 'lucide-react'
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
 import type { DragEndEvent } from '@dnd-kit/core'
@@ -71,9 +72,27 @@ export default function App() {
     return () => clearTimeout(t)
   }, [sidebarWidth])
 
-  const isDesktop = useState(() => window.matchMedia('(min-width: 640px)').matches)[0]
+  const isNative = useState(() => Capacitor.isNativePlatform())[0]
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 640px)').matches)
+  useEffect(() => {
+    const m = window.matchMedia('(min-width: 640px)')
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches)
+    m.addEventListener('change', onChange)
+    return () => m.removeEventListener('change', onChange)
+  }, [])
   const isTouch = useState(() => Capacitor.isNativePlatform() || matchMedia('(hover: none)').matches)[0]
+  const isMobileWeb = !isDesktop && !isNative
   const selectionMode = selectMode || selected.size > 0
+
+  const [zoom, setZoom] = useState<number>(() => {
+    try {
+      const v = parseFloat(localStorage.getItem('mobile-web-zoom') || '1')
+      return Number.isFinite(v) ? Math.min(2, Math.max(0.8, Math.round(v * 10) / 10)) : 1
+    } catch { return 1 }
+  })
+  useEffect(() => { localStorage.setItem('mobile-web-zoom', String(zoom)) }, [zoom])
+  const zoomIn = () => setZoom((z) => Math.min(2, Math.round((z + 0.1) * 10) / 10))
+  const zoomOut = () => setZoom((z) => Math.max(0.8, Math.round((z - 0.1) * 10) / 10))
 
   // auto-open sidebar when note editor opens (if sidebar has notes) — desktop only
   useEffect(() => {
@@ -274,7 +293,7 @@ export default function App() {
 
   const handleNoteOpen = (id: string, rect?: DOMRect) => {
     if (selectionMode) { toggleSelect(id); return }
-    if (!isDesktop) scrollPosRef.current = window.scrollY
+    if (isNative && !isDesktop) scrollPosRef.current = window.scrollY
     setNoteRect(rect || null)
     setOpenId(id)
   }
@@ -282,7 +301,7 @@ export default function App() {
   const onDndStart = () => setIsDragging(true)
 
   return (
-    <div className="min-h-screen bg-bg text-text">
+    <div className="min-h-screen bg-bg text-text" style={isMobileWeb ? { ['--note-zoom' as any]: String(zoom) } : undefined}>
       <TopBar
         query={query} setQuery={setQuery} layout={layout} setLayout={setLayout}
         themeMode={themeMode} toggleTheme={toggle} view={view}
@@ -294,6 +313,8 @@ export default function App() {
         onToggleSidebar={() => setSidebarOpen((o) => !o)}
         hasSidebarNotes={sidebarNotes.length > 0}
         isDesktop={isDesktop}
+        isMobileWeb={isMobileWeb}
+        zoom={zoom} onZoomIn={zoomIn} onZoomOut={zoomOut}
       />
 
       {selected.size > 0 && (
@@ -338,7 +359,7 @@ export default function App() {
               <SortableContext items={pinned.map((n) => n.id)} strategy={rectSortingStrategy}>
                 <NotesGrid notes={pinned} layout={layout} selected={selected} selectionMode={selectionMode}
                   onOpen={handleNoteOpen} onToggleSelect={toggleSelect}
-                  onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} />
+                  onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} isNative={isNative} />
               </SortableContext>
             </DndContext>
           </Section>
@@ -350,7 +371,7 @@ export default function App() {
               <SortableContext items={unpinned.map((n) => n.id)} strategy={rectSortingStrategy}>
                 <NotesGrid notes={unpinned} layout={layout} selected={selected} selectionMode={selectionMode}
                   onOpen={handleNoteOpen} onToggleSelect={toggleSelect}
-                  onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} />
+                  onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} isNative={isNative} />
               </SortableContext>
             </DndContext>
           </Section>
@@ -361,7 +382,7 @@ export default function App() {
             <SortableContext items={filtered.map((n) => n.id)} strategy={rectSortingStrategy}>
               <NotesGrid notes={filtered} layout={layout} selected={selected} selectionMode={selectionMode}
                 onOpen={handleNoteOpen} onToggleSelect={toggleSelect}
-                onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} />
+                onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} isNative={isNative} />
             </SortableContext>
           </DndContext>
         )}
@@ -373,11 +394,11 @@ export default function App() {
         {view === 'trash' && filtered.length > 0 && (
           <NotesGrid notes={filtered} layout={layout} selected={selected} selectionMode={selectionMode}
             onOpen={handleNoteOpen} onToggleSelect={toggleSelect}
-            onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} />
+            onLongPress={(id: string) => { setSelectMode(true); setSelected(new Set([id])) }} isTouch={isTouch} onUpdateNote={updateNote} isDesktop={isDesktop} isNative={isNative} />
         )}
       </main>
 
-      {isTouch && view === 'notes' && (
+      {!isMobileWeb && isTouch && view === 'notes' && (
         <button onClick={() => startQuick(false)}
           className="fixed bottom-6 right-5 z-30 w-14 h-14 rounded-2xl bg-amber-500 text-white shadow-lg shadow-amber-500/40 flex items-center justify-center active:scale-90 transition-transform safe-bottom">
           <Plus size={26} />
@@ -402,7 +423,7 @@ export default function App() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {openNote && <NoteEditor note={openNote} noteRect={isDesktop ? noteRect : null} onClose={() => { setNoteRect(null); setOpenId(null); if (!isDesktop) requestAnimationFrame(() => window.scrollTo(0, scrollPosRef.current)) }} onAddToSidebar={isDesktop ? () => addToSidebar(openNote.id) : undefined} sidebarWidth={isDesktop ? sidebarWidth : 0} />}
+        {openNote && <NoteEditor note={openNote} noteRect={(isDesktop || isMobileWeb) ? noteRect : null} isMobileWeb={isMobileWeb} zoom={zoom} onZoomIn={zoomIn} onZoomOut={zoomOut} onClose={() => { setNoteRect(null); setOpenId(null); if (isNative && !isDesktop) requestAnimationFrame(() => window.scrollTo(0, scrollPosRef.current)) }} onAddToSidebar={isDesktop ? () => addToSidebar(openNote.id) : undefined} sidebarWidth={isDesktop ? sidebarWidth : 0} />}
       </AnimatePresence>
 
       <ReminderPopup />
@@ -422,41 +443,60 @@ function TopBar(props: any) {
     { key: 'trash', label: 'Trash', Icon: Trash2 },
   ] as const
 
+  const compact = props.isMobileWeb
+  const iconBtn = compact
+    ? 'p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[38px] min-h-[38px] flex items-center justify-center shrink-0'
+    : 'p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0'
+  const iconSize = compact ? 18 : 19
+
   return (
     <header className="sticky top-0 z-20 bg-bg/80 backdrop-blur-lg border-b border-border safe-top">
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 flex items-center gap-2" style={{ paddingRight: Math.max(24, props.sidebarWidth || 0) }}>
-        <div className="relative flex-1 max-w-xl">
+      <div className={`max-w-6xl mx-auto ${compact ? 'px-2 gap-1.5' : 'px-3 sm:px-6 gap-2'} py-2.5 flex items-center`} style={{ paddingRight: Math.max(props.isMobileWeb ? 8 : 24, props.sidebarWidth || 0) }}>
+        <div className="relative flex-1 max-w-xl min-w-0">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
           <input value={props.query} onChange={(e) => props.setQuery(e.target.value)} placeholder="Search notes"
             className="w-full bg-surface border border-border rounded-full pl-9 pr-3 py-2.5 text-sm outline-none focus:border-amber-500 transition-colors" />
         </div>
+        {props.isMobileWeb && (
+          <div className="flex items-center rounded-full border border-border bg-surface shrink-0">
+            <button onClick={props.onZoomOut} disabled={props.zoom <= 0.8}
+              className="p-1.5 text-muted hover:bg-black/5 dark:hover:bg-white/10 rounded-l-full min-w-[32px] min-h-[32px] flex items-center justify-center disabled:opacity-40" title="Zoom out" aria-label="Zoom out">
+              <ZoomOut size={15} />
+            </button>
+            <span className="text-[10px] font-medium text-muted w-8 text-center tabular-nums select-none" title="Text zoom">{Math.round(props.zoom * 100)}%</span>
+            <button onClick={props.onZoomIn} disabled={props.zoom >= 2}
+              className="p-1.5 text-muted hover:bg-black/5 dark:hover:bg-white/10 rounded-r-full min-w-[32px] min-h-[32px] flex items-center justify-center disabled:opacity-40" title="Zoom in" aria-label="Zoom in">
+              <ZoomIn size={15} />
+            </button>
+          </div>
+        )}
         {props.hasSidebarNotes && props.isDesktop && (
           <button onClick={props.onToggleSidebar}
             className="p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center" title="Sidebar">
             <PanelRight size={19} />
           </button>
         )}
-        {props.isDesktop && (
+        {(props.isDesktop || props.isMobileWeb) && (
           <button onClick={() => props.setLayout(props.layout === 'grid' ? 'list' : 'grid')}
-            className="p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center" title="Toggle view">
-            {props.layout === 'grid' ? <List size={19} /> : <LayoutGrid size={19} />}
+            className={iconBtn} title="Toggle view">
+            {props.layout === 'grid' ? <List size={iconSize} /> : <LayoutGrid size={iconSize} />}
           </button>
         )}
-        <button onClick={props.toggleTheme} className="p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center" title={`Theme: ${props.themeMode}`}>
-          {props.themeMode === 'system' ? <Monitor size={19} /> : props.themeMode === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+        <button onClick={props.toggleTheme} className={iconBtn} title={`Theme: ${props.themeMode}`}>
+          {props.themeMode === 'system' ? <Monitor size={iconSize} /> : props.themeMode === 'dark' ? <Sun size={iconSize} /> : <Moon size={iconSize} />}
         </button>
         {props.selectMode ? (
           <button onClick={props.onSelectDone}
-            className="px-3 py-2 rounded-full text-sm font-medium bg-amber-500 text-white hover:bg-amber-600 transition-colors min-h-[44px]">Done</button>
+            className={`${compact ? 'px-2.5 min-h-[38px] shrink-0' : 'px-3 min-h-[44px]'} py-2 rounded-full text-sm font-medium bg-amber-500 text-white hover:bg-amber-600 transition-colors`}>Done</button>
         ) : (
           <button onClick={props.onSelectMode}
-            className="p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center" title="Select notes">
-            <Check size={19} />
+            className={iconBtn} title="Select notes">
+            <Check size={iconSize} />
           </button>
         )}
-        <div className="relative" data-menu-dropdown>
-          <button onClick={() => props.setMenuOpen(!props.menuOpen)} className="p-2.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-muted min-w-[44px] min-h-[44px] flex items-center justify-center">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+        <div className="relative shrink-0" data-menu-dropdown>
+          <button onClick={() => props.setMenuOpen(!props.menuOpen)} className={iconBtn}>
+            <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
           </button>
           {props.menuOpen && (
             <motion.div data-menu-dropdown initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}
@@ -497,9 +537,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function NotesGrid(props: any) {
-  const { notes, layout, selected, selectionMode, onOpen, onToggleSelect, onLongPress, isTouch, onUpdateNote, isDesktop } = props
-  // force list layout on mobile
-  const effectiveLayout = isDesktop ? layout : 'list'
+  const { notes, layout, selected, selectionMode, onOpen, onToggleSelect, onLongPress, onUpdateNote, isDesktop, isNative } = props
+  // force list layout only on native mobile app; mobile web uses desktop-like layout
+  const effectiveLayout = (isNative && !isDesktop) ? 'list' : layout
   return (
     <div className={effectiveLayout === 'grid' ? 'columns-2 md:columns-3 lg:columns-4 gap-3 [column-fill:_balance]' : 'flex flex-col gap-2.5'}>
       {notes.map((n: Note) => (

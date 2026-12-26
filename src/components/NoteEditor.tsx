@@ -3,8 +3,9 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Pin, Archive, Trash2, Palette, EyeOff, Eye, RotateCcw, X,
   Image as ImageIcon, Bell, BellOff, Minimize2, Copy, ChevronDown, ChevronUp, PanelRight,
-  Columns2, ListOrdered, Eraser, Type, ListChecks
+  Columns2, ListOrdered, Eraser, Type, ListChecks, ZoomIn, ZoomOut
 } from 'lucide-react'
+import { Capacitor } from '@capacitor/core'
 import type { Note, NoteLine } from '@/lib/types'
 import { useNotes } from '@/context/NotesContext'
 import { useTheme } from '@/context/ThemeContext'
@@ -22,6 +23,10 @@ interface Props {
   onClose: () => void
   onAddToSidebar?: () => void
   sidebarWidth?: number
+  isMobileWeb?: boolean
+  zoom?: number
+  onZoomIn?: () => void
+  onZoomOut?: () => void
 }
 
 function hasRealContent(note: Note) {
@@ -29,7 +34,7 @@ function hasRealContent(note: Note) {
   return note.title.trim() !== '' || lines.some((l) => l.text.trim() !== '') || !!note.image_url
 }
 
-export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, sidebarWidth = 0 }: Props) {
+export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, sidebarWidth = 0, isMobileWeb = false, zoom = 1, onZoomIn, onZoomOut }: Props) {
   const { updateNote, saveNoteNow, trashNote, addNote, deleteForever } = useNotes()
   const { theme } = useTheme()
   const { user } = useAuth()
@@ -238,7 +243,9 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
   const vw = typeof window !== 'undefined' ? window.innerWidth : 640
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
   const desktop = vw >= 640
-  const editorMaxW = split ? (desktop ? 'max-w-[1000px]' : 'max-w-[100vw]') : 'max-w-2xl'
+  const isNativeApp = Capacitor.isNativePlatform()
+  const useMobileAppEditor = !desktop && isNativeApp
+  const editorMaxW = split ? (desktop ? 'max-w-[1000px]' : 'max-w-[calc(100vw-1rem)]') : 'max-w-2xl'
 
   const toolbar = (isMobile: boolean) => (
     <>
@@ -341,7 +348,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     </>
   )
 
-  if (!desktop) {
+  if (useMobileAppEditor) {
     return (
       <>
         <div
@@ -368,7 +375,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
               onChange={(e) => commit({ title: e.target.value })}
               placeholder="Title"
               className="line-input font-semibold flex-1"
-              style={{ fontSize: settings.headingFontSize }}
+              style={{ fontSize: `calc(${settings.headingFontSize}px * var(--note-zoom, 1))` }}
             />
             <button
               onClick={() => commit({ pinned: !local.pinned })}
@@ -411,7 +418,10 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     )
   }
 
-  const editorW = split ? Math.min(1000, vw - 32 - sidebarWidth) : Math.min(640, vw - 32)
+  const reservedRight = desktop ? sidebarWidth : 0
+  const editorW = desktop
+    ? (split ? Math.min(1000, vw - 32 - sidebarWidth) : Math.min(640, vw - 32))
+    : (split ? Math.min(1000, vw - 16) : Math.min(640, vw - 16))
 
   let initial: Record<string, any>
   let animate: Record<string, any>
@@ -424,15 +434,15 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     const s = Math.min(sX, 1)
     const startTop = cy - noteRect.height / 2
     const startLeft = cx - editorW * s / 2
-    const endTop = desktop ? '50%' : 48
-    const endLeft = (vw - sidebarWidth - editorW) / 2
+    const endTop = desktop ? '50%' : 24
+    const endLeft = desktop ? (vw - sidebarWidth - editorW) / 2 : Math.max(8, (vw - editorW) / 2)
 
     initial = { position: 'fixed' as const, top: startTop, left: startLeft, width: editorW, scale: s, borderRadius: 12, opacity: 1 }
     animate = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-50%' : 0, scale: 1, borderRadius: 16, opacity: 1 }
     exit = { position: 'fixed' as const, top: startTop, left: startLeft, width: editorW, scale: s, borderRadius: 12, opacity: 0 }
   } else {
-    const endTop = desktop ? '50%' : 48
-    const endLeft = (vw - sidebarWidth - editorW) / 2
+    const endTop = desktop ? '50%' : 24
+    const endLeft = desktop ? (vw - sidebarWidth - editorW) / 2 : Math.max(8, (vw - editorW) / 2)
     initial = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-40%' : 40, scale: 0.92, opacity: 0 }
     animate = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-50%' : 0, scale: 1, opacity: 1 }
     exit = { position: 'fixed' as const, top: endTop, left: endLeft, width: editorW, y: desktop ? '-45%' : 20, scale: 0.94, opacity: 0 }
@@ -442,7 +452,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     <>
       <motion.div
         className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
-        style={{ right: sidebarWidth }}
+        style={{ right: reservedRight }}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -450,11 +460,11 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
         onClick={() => close()}
       />
 
-      <div className="fixed inset-0 z-[52] pointer-events-none" style={{ right: sidebarWidth }} onClick={() => close()}>
-        <div className="w-full h-full flex items-center justify-center p-4">
+      <div className="fixed inset-0 z-[52] pointer-events-none" style={{ right: reservedRight }} onClick={() => close()}>
+        <div className={`w-full h-full flex ${desktop ? 'items-center justify-center p-4' : 'items-start justify-center p-2 pt-3'}`}>
           <motion.div
             data-note-editor
-            className={`pointer-events-auto w-full ${editorMaxW} flex flex-col max-h-[calc(100dvh-6rem)] sm:max-h-[85vh] overflow-hidden`}
+            className={`pointer-events-auto w-full ${editorMaxW} flex flex-col ${desktop ? 'max-h-[calc(100dvh-6rem)] sm:max-h-[85vh]' : 'max-h-[calc(100dvh-1.5rem)]'} overflow-hidden`}
             style={{ backgroundColor: bg, borderColor: bd, borderWidth: 1 }}
             initial={initial}
             animate={animate}
@@ -478,7 +488,7 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
                 onChange={(e) => commit({ title: e.target.value })}
                 placeholder="Title"
                 className="line-input font-semibold flex-1"
-                style={{ fontSize: settings.headingFontSize }}
+                style={{ fontSize: `calc(${settings.headingFontSize}px * var(--note-zoom, 1))` }}
               />
               <button
                 onClick={() => commit({ pinned: !local.pinned })}
@@ -492,7 +502,20 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
 
             <div className="flex items-center gap-1 px-3 py-2 border-t border-black/5 dark:border-white/5 flex-wrap flex-shrink-0">
               {toolbar(false)}
-              <div className="ml-auto flex items-center gap-1">
+              <div className="ml-auto flex items-center gap-1 shrink-0">
+                {isMobileWeb && (
+                  <div className="flex items-center rounded-full border border-border bg-surface mr-1">
+                    <button onClick={onZoomOut} disabled={zoom <= 0.8}
+                      className="p-1.5 text-muted hover:bg-black/5 dark:hover:bg-white/10 rounded-l-full min-w-[32px] min-h-[32px] flex items-center justify-center disabled:opacity-40" title="Zoom out" aria-label="Zoom out">
+                      <ZoomOut size={14} />
+                    </button>
+                    <span className="text-[10px] font-medium text-muted w-8 text-center tabular-nums select-none">{Math.round(zoom * 100)}%</span>
+                    <button onClick={onZoomIn} disabled={zoom >= 2}
+                      className="p-1.5 text-muted hover:bg-black/5 dark:hover:bg-white/10 rounded-r-full min-w-[32px] min-h-[32px] flex items-center justify-center disabled:opacity-40" title="Zoom in" aria-label="Zoom in">
+                      <ZoomIn size={14} />
+                    </button>
+                  </div>
+                )}
                 <button onClick={() => close()} className="text-sm font-medium px-4 py-2.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition-colors min-h-[44px]">
                   Done
                 </button>

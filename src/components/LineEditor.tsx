@@ -51,7 +51,7 @@ function AutoInput({
       className={`line-input break-words [overflow-wrap:anywhere] ${className ?? ''}`}
       placeholder={placeholder}
       value={value}
-      style={style}
+      style={{ fontSize: 'calc(1rem * var(--note-zoom, 1))', ...style }}
       readOnly={readOnly}
       tabIndex={tabIndex}
       onChange={(e) => onChange(e.target.value)}
@@ -379,7 +379,7 @@ export default function LineEditor({ lines, showCheckboxes, readOnly, onChange, 
                     line.type === 'heading' ? 'font-semibold'
                       : isTask && line.checked ? 'line-through text-muted' : ''
                   }
-                  style={line.type === 'heading' ? { fontSize: settings.headingFontSize } : undefined}
+                  style={line.type === 'heading' ? { fontSize: `calc(${settings.headingFontSize}px * var(--note-zoom, 1))` } : undefined}
                   onChange={() => {}}
                   onEnter={() => {}}
                   onBackspaceEmpty={() => {}}
