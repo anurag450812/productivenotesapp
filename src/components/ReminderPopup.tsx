@@ -5,7 +5,7 @@ import type { Reminder } from '@/lib/types'
 import { useNotes } from '@/context/NotesContext'
 import { nextDueDate, relativeLabel } from '@/lib/reminders'
 import { addDays } from 'date-fns'
-import { contentLines } from '@/lib/splitNote'
+import { contentLines, effectiveSide, formatShortDate, isSplit } from '@/lib/splitNote'
 
 export default function ReminderPopup() {
   const { reminders, notes, updateReminder } = useNotes()
@@ -80,7 +80,24 @@ function ReminderCard({
   onConfirmNo: () => void
   isMobile: boolean
 }) {
+  const split = isSplit(note?.lines || [])
   const tasks = contentLines(note?.lines || []).filter((l) => l.type === 'task')
+  const highTasks = split ? tasks.filter((l) => effectiveSide(l) === 'high') : tasks
+  const lowTasks = split ? tasks.filter((l) => effectiveSide(l) === 'low') : []
+  const renderTask = (t: any) => (
+    <div key={t.id} className="flex items-center gap-1.5 text-xs">
+      <span className={`w-2.5 h-2.5 rounded-sm border shrink-0 flex items-center justify-center ${
+        t.checked ? 'bg-amber-500 border-amber-500' : 'border-red-300 dark:border-red-600'
+      }`}>
+        {t.checked && <Check size={8} strokeWidth={3} className="text-white" />}
+      </span>
+      {typeof t.priority === 'number' && <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400">{t.priority}.</span>}
+      {t.completedUntil && <span className="shrink-0 font-semibold text-amber-600 dark:text-amber-400 text-[10px]">{formatShortDate(t.completedUntil)}</span>}
+      <span className={t.checked ? 'line-through text-muted' : 'text-text'}>
+        {t.text || '(empty)'}
+      </span>
+    </div>
+  )
 
   if (isMobile) {
     // MOBILE: compact single-row banner
@@ -162,20 +179,39 @@ function ReminderCard({
           {/* linked note tasks */}
           {tasks.length > 0 && (
             <div className="mb-3 bg-white/50 dark:bg-black/20 rounded-lg p-2 space-y-1">
-              {tasks.slice(0, 5).map((t: any) => (
-                <div key={t.id} className="flex items-center gap-1.5 text-xs">
-                  <span className={`w-2.5 h-2.5 rounded-sm border shrink-0 flex items-center justify-center ${
-                    t.checked ? 'bg-amber-500 border-amber-500' : 'border-red-300 dark:border-red-600'
-                  }`}>
-                    {t.checked && <Check size={8} strokeWidth={3} className="text-white" />}
-                  </span>
-                  <span className={t.checked ? 'line-through text-muted' : 'text-text'}>
-                    {t.text || '(empty)'}
-                  </span>
-                </div>
-              ))}
-              {tasks.length > 5 && (
-                <p className="text-[10px] text-muted">+{tasks.length - 5} more tasks</p>
+              {split && isMobile ? (
+                <>
+                  {highTasks.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">High focus</div>
+                      {highTasks.slice(0, 4).map(renderTask)}
+                    </div>
+                  )}
+                  {lowTasks.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-sky-600 dark:text-sky-400">Low focus</div>
+                      {lowTasks.slice(0, 4).map(renderTask)}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {tasks.slice(0, 5).map((t: any) => (
+                    <div key={t.id} className="flex items-center gap-1.5 text-xs">
+                      <span className={`w-2.5 h-2.5 rounded-sm border shrink-0 flex items-center justify-center ${
+                        t.checked ? 'bg-amber-500 border-amber-500' : 'border-red-300 dark:border-red-600'
+                      }`}>
+                        {t.checked && <Check size={8} strokeWidth={3} className="text-white" />}
+                      </span>
+                      <span className={t.checked ? 'line-through text-muted' : 'text-text'}>
+                        {t.text || '(empty)'}
+                      </span>
+                    </div>
+                  ))}
+                  {tasks.length > 5 && (
+                    <p className="text-[10px] text-muted">+{tasks.length - 5} more tasks</p>
+                  )}
+                </>
               )}
             </div>
           )}

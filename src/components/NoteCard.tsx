@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Pin, Bell, Check, GripVertical } from 'lucide-react'
 import { useSortable } from '@dnd-kit/sortable'
@@ -9,7 +9,7 @@ import { useTheme } from '@/context/ThemeContext'
 import { useSettings } from '@/context/SettingsContext'
 import { noteBg, noteBorder } from '@/lib/colors'
 import { relativeLabel } from '@/lib/reminders'
-import { contentLines, formatShortDate, sortActiveLines, sortCompletedLines } from '@/lib/splitNote'
+import { contentLines, effectiveSide, formatShortDate, isSplit, sortActiveLines, sortCompletedLines } from '@/lib/splitNote'
 
 interface Props {
   note: Note
@@ -26,12 +26,22 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
   const { sortedRemindersFor } = useNotes()
   const { theme } = useTheme()
   const { settings } = useSettings()
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640)
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pressed = useRef(false)
   const hasDragged = useRef(false)
   const pointerStart = useRef<{ x: number; y: number } | null>(null)
   const reminders = note.is_reminder_note ? sortedRemindersFor(note.id).slice(0, 3) : []
   const isList = view === 'list'
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(max-width: 639px)')
+    const onChange = () => setNarrow(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   const {
     attributes,
@@ -50,12 +60,18 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
   }
 
   const nonEmptyLines = contentLines(note.lines).filter((l) => l.text.trim() !== '')
-  const orderedLines = [
-    ...sortActiveLines(nonEmptyLines.filter((l) => !(l.type === 'task' && l.checked))),
-    ...sortCompletedLines(nonEmptyLines.filter((l) => l.type === 'task' && l.checked)),
+  const orderLines = (lines: typeof nonEmptyLines) => [
+    ...sortActiveLines(lines.filter((l) => !(l.type === 'task' && l.checked))),
+    ...sortCompletedLines(lines.filter((l) => l.type === 'task' && l.checked)),
   ]
+  const orderedLines = orderLines(nonEmptyLines)
   const heading = note.title || orderedLines.find((l) => l.type === 'heading')?.text || orderedLines[0]?.text || 'New note'
+  const split = isSplit(note.lines)
   const previewLines = note.collapsed ? [] : orderedLines.slice(0, note.title ? 6 : 7)
+  const splitHighLines = split && narrow ? orderLines(nonEmptyLines.filter((l) => effectiveSide(l) === 'high')) : []
+  const splitLowLines = split && narrow ? orderLines(nonEmptyLines.filter((l) => effectiveSide(l) === 'low')) : []
+  const splitHighPreview = splitHighLines.slice(0, note.title ? 3 : 4)
+  const splitLowPreview = splitLowLines.slice(0, Math.max(1, (note.title ? 3 : 4) - splitHighPreview.length))
 
   const startPress = () => {
     pressed.current = false
@@ -161,27 +177,66 @@ function NoteCard({ note, selected, selectionMode, view, onOpen, onToggleSelect,
               <img src={note.image_url} alt="" className="w-full max-h-32 object-cover rounded-lg my-1.5" />
             )}
             <div className="text-text/85 space-y-0" style={{ fontSize: 'calc(0.875rem * var(--note-zoom, 1))' }}>
-              {previewLines.map((l) => (
-                <div
-                  key={l.id}
-                  className={`flex items-start gap-1.5 truncate ${
-                    l.type === 'heading' ? 'font-semibold' : ''
-                  } ${l.type === 'task' && l.checked ? 'line-through text-muted' : ''}`}
-                >
-                  {l.type === 'task' && note.show_checkboxes && (
-                    <span className="mt-px rounded-sm border flex items-center justify-center shrink-0" style={{ width: 'calc(0.75rem * var(--note-zoom, 1))', height: 'calc(0.75rem * var(--note-zoom, 1))', backgroundColor: l.checked ? '#f59e0b' : undefined, borderColor: l.checked ? '#f59e0b' : undefined }}>
-                      {l.checked && <Check size={9} strokeWidth={3} className="text-white" />}
-                    </span>
+              {split && narrow ? (
+                <>
+                  {splitHighPreview.length > 0 && (
+                    <div className="mb-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400 mb-0.5">High focus</div>
+                      {splitHighPreview.map((l) => (
+                        <div key={l.id} className={`flex items-start gap-1.5 truncate ${l.type === 'heading' ? 'font-semibold' : ''} ${l.type === 'task' && l.checked ? 'line-through text-muted' : ''}`}>
+                          {l.type === 'task' && note.show_checkboxes && (
+                            <span className="mt-px rounded-sm border flex items-center justify-center shrink-0" style={{ width: 'calc(0.75rem * var(--note-zoom, 1))', height: 'calc(0.75rem * var(--note-zoom, 1))', backgroundColor: l.checked ? '#f59e0b' : undefined, borderColor: l.checked ? '#f59e0b' : undefined }}>
+                              {l.checked && <Check size={9} strokeWidth={3} className="text-white" />}
+                            </span>
+                          )}
+                          {typeof l.priority === 'number' && <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(11px * var(--note-zoom, 1))' }}>{l.priority}.</span>}
+                          {l.completedUntil && <span className="shrink-0 font-semibold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(10px * var(--note-zoom, 1))' }}>{formatShortDate(l.completedUntil)}</span>}
+                          <span className="truncate">{l.text}</span>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                  {typeof l.priority === 'number' && (
-                    <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(11px * var(--note-zoom, 1))' }}>{l.priority}.</span>
+                  {splitLowPreview.length > 0 && (
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-sky-600 dark:text-sky-400 mb-0.5">Low focus</div>
+                      {splitLowPreview.map((l) => (
+                        <div key={l.id} className={`flex items-start gap-1.5 truncate ${l.type === 'heading' ? 'font-semibold' : ''} ${l.type === 'task' && l.checked ? 'line-through text-muted' : ''}`}>
+                          {l.type === 'task' && note.show_checkboxes && (
+                            <span className="mt-px rounded-sm border flex items-center justify-center shrink-0" style={{ width: 'calc(0.75rem * var(--note-zoom, 1))', height: 'calc(0.75rem * var(--note-zoom, 1))', backgroundColor: l.checked ? '#f59e0b' : undefined, borderColor: l.checked ? '#f59e0b' : undefined }}>
+                              {l.checked && <Check size={9} strokeWidth={3} className="text-white" />}
+                            </span>
+                          )}
+                          {typeof l.priority === 'number' && <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(11px * var(--note-zoom, 1))' }}>{l.priority}.</span>}
+                          {l.completedUntil && <span className="shrink-0 font-semibold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(10px * var(--note-zoom, 1))' }}>{formatShortDate(l.completedUntil)}</span>}
+                          <span className="truncate">{l.text}</span>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                  {l.completedUntil && (
-                    <span className="shrink-0 font-semibold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(10px * var(--note-zoom, 1))' }}>{formatShortDate(l.completedUntil)}</span>
-                  )}
-                  <span className="truncate">{l.text}</span>
-                </div>
-              ))}
+                </>
+              ) : (
+                previewLines.map((l) => (
+                  <div
+                    key={l.id}
+                    className={`flex items-start gap-1.5 truncate ${
+                      l.type === 'heading' ? 'font-semibold' : ''
+                    } ${l.type === 'task' && l.checked ? 'line-through text-muted' : ''}`}
+                  >
+                    {l.type === 'task' && note.show_checkboxes && (
+                      <span className="mt-px rounded-sm border flex items-center justify-center shrink-0" style={{ width: 'calc(0.75rem * var(--note-zoom, 1))', height: 'calc(0.75rem * var(--note-zoom, 1))', backgroundColor: l.checked ? '#f59e0b' : undefined, borderColor: l.checked ? '#f59e0b' : undefined }}>
+                        {l.checked && <Check size={9} strokeWidth={3} className="text-white" />}
+                      </span>
+                    )}
+                    {typeof l.priority === 'number' && (
+                      <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(11px * var(--note-zoom, 1))' }}>{l.priority}.</span>
+                    )}
+                    {l.completedUntil && (
+                      <span className="shrink-0 font-semibold text-amber-600 dark:text-amber-400" style={{ fontSize: 'calc(10px * var(--note-zoom, 1))' }}>{formatShortDate(l.completedUntil)}</span>
+                    )}
+                    <span className="truncate">{l.text}</span>
+                  </div>
+                ))
+              )}
             </div>
 
             {reminders.length > 0 && (

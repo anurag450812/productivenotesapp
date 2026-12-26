@@ -45,8 +45,18 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
   const [collapseCheckedHigh, setCollapseCheckedHigh] = useState(false)
   const [collapseCheckedLow, setCollapseCheckedLow] = useState(false)
   const [priorityMode, setPriorityMode] = useState(false)
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640)
   const fileRef = useRef<HTMLInputElement>(null)
   const dirtyRef = useRef(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(max-width: 639px)')
+    const onChange = () => setNarrow(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   useEffect(() => {
     if (!dirtyRef.current) setLocal(note)
@@ -168,16 +178,16 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
     return { active, doneLines }
   }
 
-  const renderColumn = (side: 'high' | 'low', label: string, collapse: boolean, setCollapse: (v: boolean) => void) => {
+  const renderColumn = (side: 'high' | 'low', label: string, collapse: boolean, setCollapse: (v: boolean) => void, stacked = false) => {
     const sideLines = allContent.filter((l) => effectiveSide(l) === side)
     const { active, doneLines } = buildSections(sideLines)
     return (
-      <div className={`min-w-0 ${side === 'high' ? 'flex-[13]' : 'flex-[7]'} flex flex-col`}>
+      <div className={`min-w-0 flex flex-col ${stacked ? 'w-full' : (side === 'high' ? 'flex-[13]' : 'flex-[7]')}`}>
         <div className="flex items-center gap-2 mb-2">
           <div className={`text-xs font-bold uppercase tracking-wide ${side === 'high' ? 'text-amber-600 dark:text-amber-400' : 'text-sky-600 dark:text-sky-400'}`}>{label}</div>
           <div className="flex-1 h-px bg-border" />
         </div>
-        <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pr-1">
+        <div className={`${stacked ? '' : 'flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pr-1'}`}>
           <LineEditor
             lines={active}
             showCheckboxes={local.show_checkboxes}
@@ -289,11 +299,19 @@ export default function NoteEditor({ note, noteRect, onClose, onAddToSidebar, si
         </div>
       )}
       {split ? (
-        <div className="flex gap-3 min-h-0" style={{ minHeight: 120 }}>
-          {renderColumn('high', 'High focus', collapseCheckedHigh, setCollapseCheckedHigh)}
-          <div className="w-px bg-border self-stretch shrink-0" />
-          {renderColumn('low', 'Low focus', collapseCheckedLow, setCollapseCheckedLow)}
-        </div>
+        narrow ? (
+          <div className="flex flex-col gap-4 min-h-0">
+            {renderColumn('high', 'High focus', collapseCheckedHigh, setCollapseCheckedHigh, true)}
+            <div className="h-px bg-border shrink-0" />
+            {renderColumn('low', 'Low focus', collapseCheckedLow, setCollapseCheckedLow, true)}
+          </div>
+        ) : (
+          <div className="flex gap-3 min-h-0" style={{ minHeight: 120 }}>
+            {renderColumn('high', 'High focus', collapseCheckedHigh, setCollapseCheckedHigh)}
+            <div className="w-px bg-border self-stretch shrink-0" />
+            {renderColumn('low', 'Low focus', collapseCheckedLow, setCollapseCheckedLow)}
+          </div>
+        )
       ) : (
         <>
           <LineEditor
